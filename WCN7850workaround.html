@@ -1,0 +1,295 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>Fix Wi-Fi 7 Qualcomm WCN7850 “failed to fetch board data” on Linux</title>
+  <style>
+    body {
+      font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      max-width: 900px;
+      margin: 2rem auto;
+      padding: 0 1rem 3rem;
+      line-height: 1.6;
+      color: #222;
+      background: #fafafa;
+    }
+    h1, h2, h3 {
+      color: #111;
+    }
+    h1 {
+      border-bottom: 2px solid #ddd;
+      padding-bottom: 0.4rem;
+      margin-bottom: 1rem;
+    }
+    code {
+      font-family: "Fira Code", Consolas, "Courier New", monospace;
+      font-size: 0.95em;
+      background: #f0f0f0;
+      padding: 0.1rem 0.3rem;
+      border-radius: 3px;
+    }
+    pre {
+      background: #1e1e1e;
+      color: #f5f5f5;
+      padding: 0.75rem 1rem;
+      border-radius: 6px;
+      overflow-x: auto;
+      font-size: 0.9em;
+    }
+    pre code {
+      background: transparent;
+      padding: 0;
+    }
+    .note {
+      border-left: 4px solid #0077cc;
+      background: #e9f4ff;
+      padding: 0.6rem 0.9rem;
+      margin: 1rem 0;
+      border-radius: 4px;
+      font-size: 0.95em;
+    }
+    .warning {
+      border-left: 4px solid #cc3300;
+      background: #ffeae3;
+      padding: 0.6rem 0.9rem;
+      margin: 1rem 0;
+      border-radius: 4px;
+      font-size: 0.95em;
+    }
+    ol, ul {
+      padding-left: 1.4rem;
+    }
+    footer {
+      margin-top: 3rem;
+      font-size: 0.85em;
+      color: #666;
+      border-top: 1px solid #ddd;
+      padding-top: 1rem;
+    }
+  </style>
+</head>
+<body>
+
+<h1>Fix Wi-Fi 7 Qualcomm WCN7850 / FastConnect 7800<br>
+“failed to fetch board data” on Linux (ath12k)</h1>
+
+<p>
+This guide shows how to fix Wi-Fi for a Qualcomm WCN7850 / FastConnect 7800 card when the
+<code>ath12k</code> driver fails with:
+</p>
+
+<pre><code>dmesg | grep fail
+[ 6.359387] ath12k_pci 0004:01:00.0: failed to fetch board data for bus=pci,vendor=17cb,device=1107,subsystem-vendor=1eac,subsystem-device=8001,qmi-chip-id=2,qmi-board-id=255 from ath12k/WCN7850/hw2.0/board-2.bin
+[ 6.359395] ath12k_pci 0004:01:00.0: failed to fetch board.bin from WCN7850/hw2.0
+[ 6.359397] ath12k_pci 0004:01:00.0: qmi failed to load bdf:
+[ 6.359399] ath12k_pci 0004:01:00.0: qmi failed to load board data file:-2
+</code></pre>
+
+<p>
+The problem is that the firmware file <code>board-2.bin</code> does not contain an entry
+for your specific PCI subsystem ID:
+</p>
+
+<pre><code>subsystem-vendor=1eac,subsystem-device=8001</code></pre>
+
+<p>
+We’ll use <code>ath12k-bdencoder</code> to add that ID to <code>board-2.bin</code> so that the firmware
+can load the correct calibration data.
+</p>
+
+<div class="warning">
+  <strong>Warning:</strong> This is a low-level firmware tweak. It worked for my system, but you do this
+  at your own risk. Make backups, and be ready to revert if something breaks.
+</div>
+
+<h2>1. Confirm you have the same error</h2>
+
+<p>Check your logs:</p>
+
+<pre><code>dmesg | grep -i ath12</code></pre>
+
+<p>
+If you see a line like this:
+</p>
+
+<pre><code>failed to fetch board data for bus=pci,vendor=17cb,device=1107,subsystem-vendor=1eac,subsystem-device=8001,qmi-chip-id=2,qmi-board-id=255</code></pre>
+
+<p>
+then this guide applies directly to you. If your <code>subsystem-vendor</code> or
+<code>subsystem-device</code> values are different, you’ll need to substitute
+<strong>your own values</strong> everywhere below.
+</p>
+
+<h2>2. Install required tools</h2>
+
+<p>On Ubuntu / Debian-based systems:</p>
+
+<pre><code>sudo apt update
+sudo apt install -y git python3 python3-pip build-essential
+</code></pre>
+
+<p>These commands are safe to run even if some packages are already installed.</p>
+
+<h2>3. Create a working directory and get Qualcomm firmware</h2>
+
+<pre><code>mkdir -p ~/ath12k-fix
+cd ~/ath12k-fix
+
+# Get Qualcomm ath12k firmware repo
+git clone https://git.codelinaro.org/clo/ath-firmware/ath12k-firmware.git
+
+# Copy the WCN7850 board file into our working directory
+cp ath12k-firmware/WCN7850/hw2.0/board-2.bin .
+</code></pre>
+
+<p>
+You should now have <code>board-2.bin</code> in <code>~/ath12k-fix</code>.
+</p>
+
+<h2>4. Get <code>ath12k-bdencoder</code></h2>
+
+<pre><code>cd ~/ath12k-fix
+
+# Clone the tools repo
+git clone https://github.com/qca/qca-swiss-army-knife.git
+
+# Go to the ath12k tools directory
+cd qca-swiss-army-knife/tools/scripts/ath12k
+
+# Copy the board file next to the tool
+cp ~/ath12k-fix/board-2.bin .
+
+# Make sure the tool is executable
+chmod +x ath12k-bdencoder
+
+# Quick check
+./ath12k-bdencoder -h
+</code></pre>
+
+<p>
+If the last command prints usage information rather than an error, you’re good to go.
+</p>
+
+<h2>5. Decode <code>board-2.bin</code> to JSON</h2>
+
+<pre><code>./ath12k-bdencoder -e board-2.bin -o board-2.json</code></pre>
+
+<p>Open the JSON file:</p>
+
+<pre><code>nano board-2.json</code></pre>
+
+<p>
+Search for the WCN7850 PCI entry. It should look similar to:
+</p>
+
+<pre><code>{
+  "names": [
+    "bus=pci,vendor=17cb,device=1107,subsystem-vendor=17cb,subsystem-device=3378,qmi-chip-id=2,qmi-board-id=255"
+  ],
+  "data": "bus=pci,vendor=17cb,device=1107,subsystem-vendor=17cb,subsystem-device=3378,qmi-chip-id=2,qmi-board-id=255.bin"
+},
+</code></pre>
+
+<p>
+This block says: “for PCI devices with ID 17cb:1107 and subsystem 17cb:3378, use this
+calibration blob.” We want to add <strong>your</strong> PCI ID so it reuses that same calibration.
+</p>
+
+<div class="note">
+  Your ID (from <code>dmesg</code>) is:<br>
+  <code>bus=pci,vendor=17cb,device=1107,subsystem-vendor=1eac,subsystem-device=8001,qmi-chip-id=2,qmi-board-id=255</code>
+</div>
+
+<p>
+Edit the block so the <code>"names"</code> list has both the original entry and yours:
+</p>
+
+<pre><code>{
+  "names": [
+    "bus=pci,vendor=17cb,device=1107,subsystem-vendor=17cb,subsystem-device=3378,qmi-chip-id=2,qmi-board-id=255",
+    "bus=pci,vendor=17cb,device=1107,subsystem-vendor=1eac,subsystem-device=8001,qmi-chip-id=2,qmi-board-id=255"
+  ],
+  "data": "bus=pci,vendor=17cb,device=1107,subsystem-vendor=17cb,subsystem-device=3378,qmi-chip-id=2,qmi-board-id=255.bin"
+},
+</code></pre>
+
+<ul>
+  <li><strong>Do not</strong> change the <code>"data"</code> field.</li>
+  <li>Make sure the second string matches your <code>dmesg</code> line exactly.</li>
+  <li>Preserve valid JSON syntax (commas, quotes, brackets).</li>
+</ul>
+
+<p>Save and exit (in nano: <kbd>Ctrl</kbd>+<kbd>O</kbd>, Enter, then <kbd>Ctrl</kbd>+<kbd>X</kbd>).</p>
+
+<h2>6. Rebuild <code>board-2.bin</code> from JSON</h2>
+
+<pre><code>./ath12k-bdencoder -c board-2.json</code></pre>
+
+<p>
+This recreates a binary <code>board-2.bin</code> that now includes your PCI ID mapping.
+You can keep a backup if you’d like:
+</p>
+
+<pre><code>cp board-2.bin ~/ath12k-fix/board-2.bin.patched</code></pre>
+
+<h2>7. Install the patched firmware</h2>
+
+<pre><code># Still in qca-swiss-army-knife/tools/scripts/ath12k
+sudo mkdir -p /lib/firmware/ath12k/WCN7850/hw2.0
+
+# Backup existing firmware if it exists
+if [ -f /lib/firmware/ath12k/WCN7850/hw2.0/board-2.bin ]; then
+  sudo cp /lib/firmware/ath12k/WCN7850/hw2.0/board-2.bin \
+    ~/board-2.bin.backup.$(date +%F-%H%M)
+fi
+
+# Install the patched one
+sudo cp board-2.bin /lib/firmware/ath12k/WCN7850/hw2.0/board-2.bin
+</code></pre>
+
+<p>
+On some kernels, <code>ath12k_pci</code> is built in rather than a module, so you cannot reload it
+with <code>modprobe</code>. In that case, just reboot.
+</p>
+
+<h2>8. Reboot and verify</h2>
+
+<pre><code>sudo reboot</code></pre>
+
+<p>After the system comes back up, check:</p>
+
+<pre><code>dmesg | grep -i ath12 | tail -n 30
+nmcli device
+ip link show
+</code></pre>
+
+<p>You should now see:</p>
+
+<ul>
+  <li>No more <code>failed to fetch board data</code> error for your PCI ID.</li>
+  <li>A Wi-Fi interface (e.g. <code>wlp*</code>) listed in <code>nmcli</code> and <code>ip link</code>.</li>
+  <li>Wi-Fi networks available in your desktop environment’s network menu.</li>
+</ul>
+
+<h2>9. Summary</h2>
+
+<p>
+Your WCN7850 / FastConnect 7800 card wasn’t working because
+<code>board-2.bin</code> had no entry for:
+</p>
+
+<pre><code>subsystem-vendor=1eac,subsystem-device=8001</code></pre>
+
+<p>
+By adding your PCI ID to the <code>"names"</code> list in <code>board-2.json</code> and regenerating
+<code>board-2.bin</code> with <code>ath12k-bdencoder</code>, the firmware can now load the correct calibration
+data and the <code>ath12k</code> driver brings up Wi-Fi normally.
+</p>
+
+<footer>
+  This guide was written after successfully bringing a WCN7850 card online under Linux by
+  patching <code>board-2.bin</code>. Adapt it if your PCI IDs differ.
+</footer>
+
+</body>
+</html>
